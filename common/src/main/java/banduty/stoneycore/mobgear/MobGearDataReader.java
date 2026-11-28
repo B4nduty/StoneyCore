@@ -3,7 +3,10 @@ package banduty.stoneycore.mobgear;
 import banduty.stoneycore.StoneyCore;
 import banduty.stoneycore.mobgear.data.MobGearArmorData;
 import banduty.stoneycore.mobgear.data.MobGearAttachmentData;
+import banduty.stoneycore.mobgear.data.MobGearEntry;
+import banduty.stoneycore.mobgear.data.MobGearEntryData;
 import banduty.stoneycore.mobgear.data.MobGearWeaponData;
+import banduty.stoneycore.mobgear.data.MobGearWeightRule;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.Codec;
@@ -12,10 +15,15 @@ import com.mojang.serialization.JsonOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.world.entity.EquipmentSlot;
 
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 
 public final class MobGearDataReader {
@@ -23,42 +31,36 @@ public final class MobGearDataReader {
     private static final String ARMOR_PATH = "mob_gear/armor";
     private static final String ATTACHMENT_PATH = "mob_gear/attachment";
 
-    public record Result(Map<ResourceLocation, List<ResourceLocation>> weapons,
-                         Map<ResourceLocation, MobGearArmorData> armor,
-                         Map<ResourceLocation, MobGearAttachmentData> attachments) {
-    }
-
-    @FunctionalInterface
-    private interface SlotDataFactory<S, T> {
-        T create(S slot, List<ResourceLocation> mobs, boolean replace);
+    /** Weapons are stored with {@link EquipmentSlot#MAINHAND}. */
+    public record Result(Map<ResourceLocation, MobGearEntry> weapons,
+                         Map<ResourceLocation, MobGearEntry> armor,
+                         Map<ResourceLocation, MobGearEntry> attachments) {
     }
 
     private MobGearDataReader() {
     }
 
     public static Result readAll(ResourceManager resourceManager) {
-        Map<ResourceLocation, List<ResourceLocation>> weapons = readMobsOnly(
-                resourceManager, WEAPON_PATH, MobGearWeaponData.CODEC,
-                MobGearWeaponData::mobs, MobGearWeaponData::replace);
-
-        Map<ResourceLocation, MobGearArmorData> armor = readWithSlot(
-                resourceManager, ARMOR_PATH, MobGearArmorData.CODEC,
-                MobGearArmorData::mobs, MobGearArmorData::replace, MobGearArmorData::slot,
-                MobGearArmorData::new);
-
-        Map<ResourceLocation, MobGearAttachmentData> attachments = readWithSlot(
-                resourceManager, ATTACHMENT_PATH, MobGearAttachmentData.CODEC,
-                MobGearAttachmentData::mobs, MobGearAttachmentData::replace, MobGearAttachmentData::slot,
-                MobGearAttachmentData::new);
-
-        return new Result(weapons, armor, attachments);
+        return new Result(
+                read(resourceManager, WEAPON_PATH, MobGearWeaponData.CODEC, data -> EquipmentSlot.MAINHAND),
+                read(resourceManager, ARMOR_PATH, MobGearArmorData.CODEC, MobGearArmorData::slot),
+                read(resourceManager, ATTACHMENT_PATH, MobGearAttachmentData.CODEC, MobGearAttachmentData::slot)
+        );
     }
 
-    private static <T> Map<ResourceLocation, List<ResourceLocation>> readMobsOnly(
-            ResourceManager manager, String path, Codec<T> codec,
-            Function<T, List<ResourceLocation>> mobsGetter, Function<T, Boolean> replaceGetter) {
+    /**
+     * Merges every datapack's file for an item. Resource stacks are processed from lower to higher priority:
+     * <ul>
+     *   <li>{@code mobs} are added together,</li>
+     *   <li>{@code weight_rules} of a higher-priority pack are checked first,</li>
+     *   <li>{@code slot} and {@code weight} use the highest-priority pack that specifies them,</li>
+     *   <li>{@code replace: true} discards mobs, weight and rules from lower-priority packs.</li>
+     * </ul>
+     */
+    private static <T extends MobGearEntryData> Map<ResourceLocation, MobGearEntry> read(
+            ResourceManager manager, String path, Codec<T> codec, Function<T, EquipmentSlot> slotGetter) {
 
-        Map<ResourceLocation, List<ResourceLocation>> result = new HashMap<>();
+        Map<ResourceLocation, MobGearEntry> result = new HashMap<>();
         Map<ResourceLocation, List<Resource>> stacks =
                 manager.listResourceStacks(path, id -> id.getPath().endsWith(".json"));
 
@@ -67,86 +69,41 @@ public final class MobGearDataReader {
             if (itemId == null) return;
 
             List<ResourceLocation> mobs = new ArrayList<>();
-            for (Resource resource : resources) {
-                parse(resource, codec, fileId).ifPresent(data -> {
-                    if (replaceGetter.apply(data)) mobs.clear();
-                    mobs.addAll(mobsGetter.apply(data));
-                });
-            }
-            result.put(itemId, List.copyOf(mobs));
-        });
-
-        return result;
-    }
-
-
-    private static <T, S> Map<ResourceLocation, T> readWithSlot(
-            ResourceManager manager,
-            String path,
-            Codec<T> codec,
-            Function<T, List<ResourceLocation>> mobsGetter,
-            java.util.function.Predicate<T> replaceGetter,
-            Function<T, S> slotGetter,
-            SlotDataFactory<S, T> factory) {
-
-        Map<ResourceLocation, T> result = new HashMap<>();
-
-        Map<ResourceLocation, List<Resource>> stacks =
-                manager.listResourceStacks(
-                        path,
-                        id -> id.getPath().endsWith(".json")
-                );
-
-        stacks.forEach((fileId, resources) -> {
-            ResourceLocation itemId = toItemId(fileId, path);
-            if (itemId == null) {
-                return;
-            }
-
-            List<ResourceLocation> mobs = new ArrayList<>();
-            S slot = null;
+            List<MobGearWeightRule> rules = new ArrayList<>();
+            int weight = MobGearEntryData.DEFAULT_WEIGHT;
+            EquipmentSlot slot = null;
             boolean hasValidData = false;
 
-            // Resource stacks should be processed from lower to higher priority.
             for (Resource resource : resources) {
                 Optional<T> parsed = parse(resource, codec, fileId);
-
-                if (parsed.isEmpty()) {
-                    continue;
-                }
+                if (parsed.isEmpty()) continue;
 
                 T data = parsed.get();
-                S nextSlot = slotGetter.apply(data);
+                EquipmentSlot nextSlot = slotGetter.apply(data);
 
-                if (hasValidData
-                        && slot != null
-                        && nextSlot != null
-                        && !slot.equals(nextSlot)) {
-                    StoneyCore.LOG.warn(
-                            "Mob gear slot changed between datapacks for {}: {} -> {}",
-                            fileId, slot, nextSlot
-                    );
+                if (hasValidData && slot != null && nextSlot != null && !slot.equals(nextSlot)) {
+                    StoneyCore.LOG.warn("Mob gear slot changed between datapacks for {}: {} -> {}",
+                            fileId, slot, nextSlot);
                 }
 
-                if (replaceGetter.test(data)) {
+                if (data.replace()) {
                     mobs.clear();
+                    rules.clear();
+                    weight = MobGearEntryData.DEFAULT_WEIGHT;
                 }
 
-                mobs.addAll(mobsGetter.apply(data));
+                mobs.addAll(data.mobs());
+                // The first matching rule wins, so a higher-priority pack's rules go in front.
+                rules.addAll(0, data.weightRules());
 
-                // Scalar values use the highest-priority valid definition.
-                if (nextSlot != null) {
-                    slot = nextSlot;
-                }
+                if (data.weight().isPresent()) weight = data.weight().get();
+                if (nextSlot != null) slot = nextSlot;
 
                 hasValidData = true;
             }
 
             if (hasValidData && slot != null) {
-                result.put(
-                        itemId,
-                        factory.create(slot, List.copyOf(mobs), false)
-                );
+                result.put(itemId, new MobGearEntry(slot, List.copyOf(mobs), weight, List.copyOf(rules)));
             }
         });
 

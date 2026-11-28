@@ -97,7 +97,7 @@ public final class SCMobGearHandler {
                 ArmorAttachmentSlotDefinitionsStorage.getSlotsForArmorType(armorType);
         if (slotDefs.isEmpty()) return;
 
-        Map<String, List<Item>> candidatesBySlot =
+        Map<String, List<SCMobGearRegistry.WeightedItem>> candidatesBySlot =
                 groupCandidatesBySlot(SCMobGearRegistry.getAttachments(armorType.getSlot(), mob), armorType);
         if (candidatesBySlot.isEmpty()) return;
 
@@ -114,14 +114,15 @@ public final class SCMobGearHandler {
                 String slotName = slotDef.slot();
                 if (slotName == null || slotName.isEmpty()) continue;
 
-                List<Item> candidates = candidatesBySlot.get(slotName);
+                List<SCMobGearRegistry.WeightedItem> candidates = candidatesBySlot.get(slotName);
                 if (candidates == null || candidates.isEmpty()) continue;
 
                 if (isAttachmentSlotFilled(mutable, slotName, armorType)) continue;
                 if (!isRequiredSlotSatisfied(slotDef, mutable, armorType)) continue;
                 if (random.nextFloat() >= ATTACHMENT_CHANCE * difficultyMultiplier) continue;
 
-                Item chosen = candidates.get(random.nextInt(candidates.size()));
+                Item chosen = SCMobGearRegistry.pickWeighted(candidates, random);
+                if (chosen == null) continue;
 
                 try {
                     ItemStack chosenStack = new ItemStack(chosen);
@@ -148,12 +149,13 @@ public final class SCMobGearHandler {
         }
     }
 
-    private static Map<String, List<Item>> groupCandidatesBySlot(List<Item> registered, ArmorItem.Type armorType) {
-        Map<String, List<Item>> grouped = new HashMap<>();
+    private static Map<String, List<SCMobGearRegistry.WeightedItem>> groupCandidatesBySlot(
+            List<SCMobGearRegistry.WeightedItem> registered, ArmorItem.Type armorType) {
+        Map<String, List<SCMobGearRegistry.WeightedItem>> grouped = new HashMap<>();
 
-        for (Item candidate : registered) {
+        for (SCMobGearRegistry.WeightedItem candidate : registered) {
             ArmorAttachmentSlotDefinitionData def =
-                    ArmorAttachmentSlotDefinitionsStorage.getData(new ItemStack(candidate), armorType);
+                    ArmorAttachmentSlotDefinitionsStorage.getData(new ItemStack(candidate.item()), armorType);
             String slotName = def.slot();
             if (slotName == null || slotName.isEmpty()) continue;
 
