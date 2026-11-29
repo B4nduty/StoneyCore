@@ -127,6 +127,6 @@ public class StaminaUtil {
     }
 
     private static void applyStaminaEffects(LivingEntity entity, int windedLevel) {
-        entity.addEffect(new MobEffectInstance(SCEffects.WINDED, 60, windedLevel, false, false, false));
+        entity.addEffect(new MobEffectInstance(SCEffects.WINDED, 60, windedLevel, false, true, true));
     }
 }
