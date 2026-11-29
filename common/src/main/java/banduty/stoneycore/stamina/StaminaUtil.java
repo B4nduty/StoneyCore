@@ -64,6 +64,7 @@ public class StaminaUtil {
         IConfig.CombatOptions config = StoneyCore.getConfig().combatOptions();
 
         double foodLevel = entity instanceof Player player ? player.getFoodData().getFoodLevel() : 20;
+        if (!StoneyCore.getConfig().combatOptions().getRealisticCombat()) foodLevel = 20;
         double health = entity.getHealth();
 
         Map<String, Double> vars = new HashMap<>(Map.of(
