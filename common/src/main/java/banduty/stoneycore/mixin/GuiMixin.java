@@ -35,21 +35,13 @@ public class GuiMixin {
     private void stoneycore$renderCrosshair(GuiGraphics guiGraphics, DeltaTracker deltaTracker, CallbackInfo ci) {
         Minecraft client = Minecraft.getInstance();
 
-        // Vanilla crosshair visibility rules
-        if (!client.options.getCameraType().isFirstPerson()) {
-            ci.cancel();
-            return;
-        }
-
         if (client.gameMode != null
                 && client.gameMode.getPlayerMode() == GameType.SPECTATOR) {
-            ci.cancel();
             return;
         }
 
         LocalPlayer player = client.player;
         if (player == null) {
-            ci.cancel();
             return;
         }
 
