@@ -98,5 +98,6 @@
   "attribute.name.generic.stoneycore.deflect_chance": "Deflect Chance",
   "sounds.stoneycore.bullet_crack": "Bullet cracking",
   "sounds.stoneycore.visor_open": "Visor opening",
-  "sounds.stoneycore.visor_close": "Visor closing"
+  "sounds.stoneycore.visor_close": "Visor closing",
+  "effect.stoneycore.winded": "Winded"
 }
